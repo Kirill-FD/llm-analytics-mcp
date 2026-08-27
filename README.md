@@ -261,9 +261,9 @@ PYTHONPATH=src uvicorn analytics_mcp.app:app --host 127.0.0.1 --port 8000
 |---|---|
 | [`01-list-datasets.png`](docs/screenshots/01-list-datasets.png) | Claude вызывает `list_datasets` и показывает каталог сервера |
 | [`02-clean.png`](docs/screenshots/02-clean.png) | Отчёт `clean_data`: нормализация Region, 30 дубликатов, 817 выбросов |
-| [`02-clean-2.png`](docs/screenshots/02-clean-2.png) | Сравнение версий датасета «с заполнением пропусков» и «без» |
+| [`02.2-clean.png`](docs/screenshots/02-clean-2.png) | Сравнение версий датасета «с заполнением пропусков» и «без» |
 | [`03-suggest-analysis.png`](docs/screenshots/03-suggest-analysis.png) | Модель проверяет гипотезы из отчёта новыми вызовами инструментов |
-| [`03-suggest-analysis-2.png`](docs/screenshots/03-suggest-analysis-2.png) | Приоритизированный список направлений дальнейшего анализа |
+| [`03.2-suggest-analysis.png`](docs/screenshots/03-suggest-analysis-2.png) | Приоритизированный список направлений дальнейшего анализа |
 | [`04-plots.png`](docs/screenshots/04-plots.png) | Построение графиков; модель явно отмечает, чего инструменты не умеют |
 
 Скриншоты показывают ключевое свойство системы: **цепочкой вызовов
