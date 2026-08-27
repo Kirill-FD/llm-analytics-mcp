@@ -1,0 +1,961 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "analytics_mcp — Analytics MCP Server",
+    "description": "\nАналитический сервер: загрузка табличных данных, очистка, построение графиков\nи сборка отчёта. Инструменты доступны по двум протоколам одновременно:\n\n* **MCP** (`/mcp`) — для Claude и других MCP-совместимых клиентов;\n* **REST** (`/tools/*`) — для ChatGPT Custom GPT Action по OpenAPI-спецификации.\n",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://analytics-demo.ngrok-free.app",
+      "description": "Публичный адрес сервера"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "service"
+        ],
+        "summary": "Проверка живости сервера",
+        "description": "Возвращает статус сервера и состав зарегистрированных компонентов.",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/list_datasets": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Список доступных данных",
+        "description": "Показывает, какие данные доступны для анализа.\n\nВозвращает два списка: файлы в каталоге сервера, готовые к загрузке,\nи датасеты, уже загруженные в память в текущей сессии.\n\nВызывайте этот инструмент первым, если пользователь не указал источник\nданных явно.",
+        "operationId": "list_datasets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListDatasetsArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/load_data": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Загрузить данные",
+        "description": "Загружает набор данных и возвращает его профиль.\n\nArgs:\n    source: Что загружать. Варианты:\n        имя из каталога (``\"superstore_raw\"``), путь к локальному файлу\n        (``\"./data/sales.csv\"``) или HTTP(S)-ссылка на файл.\n        Поддерживаются форматы: CSV, TSV, Excel, JSON, Parquet.\n\nReturns:\n    Профиль датасета: ``dataset_id`` для последующих вызовов, размер,\n    типы и семантические роли колонок, доля пропусков, число дубликатов,\n    несколько строк-примеров и список замеченных проблем.",
+        "operationId": "load_data",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoadDataArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/describe_data": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Описать структуру данных",
+        "description": "Возвращает структуру и базовую статистику загруженного датасета.\n\nОтвет сознательно компактный: вместо полного ``describe()`` по всем\nколонкам отдаются семантические типы, доли пропусков и ключевые\nстатистики — этого достаточно для выбора анализа и не переполняет\nконтекст модели.\n\nArgs:\n    dataset_id: Идентификатор датасета. Если не указан, берётся\n        последний использованный.",
+        "operationId": "describe_data",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescribeDataArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/clean_data": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Очистить данные",
+        "description": "Очищает данные и создаёт новую версию датасета.\n\nИсходные данные не изменяются: результат сохраняется под новым\n``dataset_id`` со ссылкой на родителя. Это позволяет сравнить «до»\nи «после» и честно описать обработку в отчёте.\n\nArgs:\n    dataset_id: Что чистить. По умолчанию — последний датасет.\n    drop_duplicates: Удалять полные дубликаты строк.\n    fill_missing: Заполнять пропуски (числовые — медианой,\n        категориальные — модой).\n    normalize_categories: Приводить строковые категории к единому виду\n        (убрать лишние пробелы, схлопнуть регистр).\n    outlier_strategy: Что делать с выбросами по правилу IQR:\n        ``none`` — ничего, ``flag`` — добавить колонку-признак\n        (безопасный вариант по умолчанию), ``clip`` — обрезать по\n        границам, ``drop`` — удалить строки.\n    outlier_factor: Множитель межквартильного размаха. Стандарт — 1.5.\n\nReturns:\n    Отчёт об очистке: новый ``dataset_id``, число строк до и после\n    и построчный список выполненных действий.",
+        "operationId": "clean_data",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanDataArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/suggest_analysis": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Предложить план анализа",
+        "description": "Анализирует структуру данных и предлагает конкретный план работы.\n\nСервер сам определяет, какая колонка является временной осью, какие —\nметриками, а какие — категориальными разрезами, и на основе этого\nформирует список вызовов с готовыми аргументами.\n\nВызовите этот инструмент после загрузки данных: он экономит шаги и\nстрахует от построения бессмысленных графиков (например, гистограммы\nпо идентификатору заказа).\n\nArgs:\n    dataset_id: Датасет. По умолчанию — последний использованный.\n    max_steps: Максимальное число шагов в плане.\n\nReturns:\n    План: определённые роли колонок и последовательность вызовов\n    инструментов с аргументами и обоснованием каждого шага.",
+        "operationId": "suggest_analysis",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestAnalysisArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/collect_evidence": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Собрать факты для выводов",
+        "description": "Собирает проверяемые числовые факты для текстового отчёта.\n\nВозвращает итоги, помесячную динамику с направлением тренда и\nизменением год к году, лидеров и аутсайдеров по каждому разрезу,\nубыточные категории, сильнейшие корреляции, аномалии и оценку\nкачества данных.\n\nИспользуйте эти числа при написании выводов. Не оценивайте значения\nпо картинкам графиков — берите их отсюда.\n\nArgs:\n    dataset_id: Датасет. По умолчанию — последний использованный.\n    date_col: Временная ось. Определяется автоматически, если не задана.\n    metric_cols: Метрики для анализа. По умолчанию — все числовые.\n    dimension_cols: Категориальные разрезы. По умолчанию — подходящие\n        по кардинальности.",
+        "operationId": "collect_evidence",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectEvidenceArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/build_report": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Собрать итоговый отчёт",
+        "description": "Собирает итоговый отчёт в форматах Markdown, HTML и PDF.\n\nВызывайте этот инструмент последним, когда графики построены и выводы\nсформулированы. Если ``include_plots=True``, недостающие графики будут\nпостроены автоматически по плану из ``suggest_analysis``.\n\nArgs:\n    narrative: Связный текст выводов, который вы написали на основе\n        фактов из ``collect_evidence``. Несколько абзацев.\n    recommendations: Список конкретных практических рекомендаций.\n    dataset_id: Датасет. По умолчанию — последний использованный.\n    title: Заголовок документа.\n    include_plots: Построить и вложить графики в отчёт.\n\nReturns:\n    Ссылки и локальные пути к сгенерированным файлам отчёта.",
+        "operationId": "build_report",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildReportArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/describe_system": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Описание системы",
+        "description": "Возвращает состав сервера: зарегистрированные скиллы и инструменты.\n\nПолезно для проверки интеграции и для демонстрации архитектуры:\nсписок формируется динамически из реестров, а не задан вручную.",
+        "operationId": "describe_system",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescribeSystemArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/plot_trend": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "График динамики",
+        "description": "Строит график динамики метрики во времени.\n\nНа графике три линии: фактические значения, скользящее среднее и\nлинейный тренд. Числовая выжимка в ответе содержит направление тренда,\nпик, минимум и изменение в процентах — используйте именно её для\nколичественных утверждений в тексте, а не «на глаз» по картинке.\n\nArgs:\n    x_col: Колонка с датой (например, ``\"Order Date\"``).\n    y_col: Числовая метрика (например, ``\"Sales\"``).\n    dataset_id: Датасет. По умолчанию — последний использованный.\n    freq: Период агрегации: ``D`` день, ``W`` неделя, ``ME`` месяц,\n        ``QE`` квартал, ``YE`` год.\n    agg: Способ агрегации внутри периода.\n    rolling: Окно скользящего среднего в периодах. 0 — не показывать.",
+        "operationId": "plot_trend",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlotTrendArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/plot_distribution": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "График распределения",
+        "description": "Строит распределение значений колонки.\n\nТип графика подбирается автоматически: для числовой колонки —\nгистограмма с боксплотом, для категориальной — горизонтальный\nбар-чарт долей. Указывать тип вручную не нужно.\n\nArgs:\n    col: Любая колонка датасета.\n    dataset_id: Датасет. По умолчанию — последний использованный.\n    bins: Число корзин гистограммы (только для числовых колонок).\n    top_n: Сколько категорий показывать (только для категориальных).",
+        "operationId": "plot_distribution",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlotDistributionArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/correlation_analysis": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Корреляционный анализ",
+        "description": "Строит тепловую карту корреляций между числовыми колонками.\n\nВ выжимке возвращается список сильнейших пар со словесной оценкой\nсилы связи. Помните: корреляция не доказывает причинность — в отчёте\nформулируйте это как гипотезу, требующую проверки.\n\nArgs:\n    dataset_id: Датасет. По умолчанию — последний использованный.\n    columns: Ограничить анализ этими колонками. По умолчанию берутся\n        все числовые.\n    method: ``pearson`` для линейной связи, ``spearman`` для\n        монотонной (устойчив к выбросам).",
+        "operationId": "correlation_analysis",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrelationAnalysisArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tools/plot_breakdown": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Разрез по категориям",
+        "description": "Строит разрез метрики по категориям — продуктам, регионам, сегментам.\n\nУбыточные категории автоматически окрашиваются в красный, а их список\nпопадает в выжимку — это обычно самый ценный материал для рекомендаций.\n\nArgs:\n    dimension: Категориальная колонка для группировки\n        (``\"Region\"``, ``\"Category\"``, ``\"Segment\"``).\n    metric: Числовая метрика (``\"Sales\"``, ``\"Profit\"``).\n    dataset_id: Датасет. По умолчанию — последний использованный.\n    agg: Способ агрегации внутри категории.\n    top_n: Сколько категорий показать.",
+        "operationId": "plot_breakdown",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlotBreakdownArgs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BuildReportArgs": {
+        "properties": {
+          "narrative": {
+            "type": "string",
+            "title": "Narrative"
+          },
+          "recommendations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recommendations"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": "Аналитический отчёт"
+          },
+          "include_plots": {
+            "type": "boolean",
+            "title": "Include Plots",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "narrative",
+          "recommendations"
+        ],
+        "title": "BuildReportArgs"
+      },
+      "CleanDataArgs": {
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "drop_duplicates": {
+            "type": "boolean",
+            "title": "Drop Duplicates",
+            "default": true
+          },
+          "fill_missing": {
+            "type": "boolean",
+            "title": "Fill Missing",
+            "default": true
+          },
+          "normalize_categories": {
+            "type": "boolean",
+            "title": "Normalize Categories",
+            "default": true
+          },
+          "outlier_strategy": {
+            "type": "string",
+            "enum": [
+              "none",
+              "flag",
+              "clip",
+              "drop"
+            ],
+            "title": "Outlier Strategy",
+            "default": "flag"
+          },
+          "outlier_factor": {
+            "type": "number",
+            "title": "Outlier Factor",
+            "default": 1.5
+          }
+        },
+        "type": "object",
+        "title": "CleanDataArgs"
+      },
+      "CollectEvidenceArgs": {
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "date_col": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Col"
+          },
+          "metric_cols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Cols"
+          },
+          "dimension_cols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimension Cols"
+          }
+        },
+        "type": "object",
+        "title": "CollectEvidenceArgs"
+      },
+      "CorrelationAnalysisArgs": {
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "pearson",
+              "spearman"
+            ],
+            "title": "Method",
+            "default": "pearson"
+          }
+        },
+        "type": "object",
+        "title": "CorrelationAnalysisArgs"
+      },
+      "DescribeDataArgs": {
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          }
+        },
+        "type": "object",
+        "title": "DescribeDataArgs"
+      },
+      "DescribeSystemArgs": {
+        "properties": {},
+        "type": "object",
+        "title": "DescribeSystemArgs"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ListDatasetsArgs": {
+        "properties": {},
+        "type": "object",
+        "title": "ListDatasetsArgs"
+      },
+      "LoadDataArgs": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "title": "LoadDataArgs"
+      },
+      "PlotBreakdownArgs": {
+        "properties": {
+          "dimension": {
+            "type": "string",
+            "title": "Dimension"
+          },
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "agg": {
+            "type": "string",
+            "enum": [
+              "sum",
+              "mean",
+              "median",
+              "count"
+            ],
+            "title": "Agg",
+            "default": "sum"
+          },
+          "top_n": {
+            "type": "integer",
+            "title": "Top N",
+            "default": 12
+          }
+        },
+        "type": "object",
+        "required": [
+          "dimension",
+          "metric"
+        ],
+        "title": "PlotBreakdownArgs"
+      },
+      "PlotDistributionArgs": {
+        "properties": {
+          "col": {
+            "type": "string",
+            "title": "Col"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "bins": {
+            "type": "integer",
+            "title": "Bins",
+            "default": 30
+          },
+          "top_n": {
+            "type": "integer",
+            "title": "Top N",
+            "default": 12
+          }
+        },
+        "type": "object",
+        "required": [
+          "col"
+        ],
+        "title": "PlotDistributionArgs"
+      },
+      "PlotTrendArgs": {
+        "properties": {
+          "x_col": {
+            "type": "string",
+            "title": "X Col"
+          },
+          "y_col": {
+            "type": "string",
+            "title": "Y Col"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "freq": {
+            "type": "string",
+            "enum": [
+              "D",
+              "W",
+              "ME",
+              "QE",
+              "YE"
+            ],
+            "title": "Freq",
+            "default": "ME"
+          },
+          "agg": {
+            "type": "string",
+            "enum": [
+              "sum",
+              "mean",
+              "median",
+              "count"
+            ],
+            "title": "Agg",
+            "default": "sum"
+          },
+          "rolling": {
+            "type": "integer",
+            "title": "Rolling",
+            "default": 3
+          }
+        },
+        "type": "object",
+        "required": [
+          "x_col",
+          "y_col"
+        ],
+        "title": "PlotTrendArgs"
+      },
+      "SuggestAnalysisArgs": {
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "max_steps": {
+            "type": "integer",
+            "title": "Max Steps",
+            "default": 6
+          }
+        },
+        "type": "object",
+        "title": "SuggestAnalysisArgs"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

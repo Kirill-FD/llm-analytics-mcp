@@ -1,0 +1,17 @@
+# Артефакты работы сервера
+runtime/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Окружение — .env содержит личный ngrok-домен, в репозиторий не попадает
+.env
+.venv/
+venv/
+
+# ОС
+.DS_Store
+Thumbs.db
